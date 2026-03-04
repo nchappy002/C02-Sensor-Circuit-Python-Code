@@ -1,0 +1,203 @@
+local ProfileStore = require(game.ServerScriptService.ProfileStore)
+local url = "https://ipconfig.io/json" -- API service to get geolocation of server
+
+local GlobalDataStores = DataStoreService:GetDataStore("GLOBAL_DATA")
+local GlobalDataStoreKey = "GLOBAL_DATA_KEY"
+
+workspace:SetAttribute("DataSaving", true)
+workspace:SetAttribute("ServerActive", true)
+workspace:SetAttribute("DevWhitelist", true)
+
+workspace:SetAttribute("XP_MULTI", true)
+workspace:SetAttribute("CASH_MULTI", true)
+
+-- The PROFILE_TEMPLATE table is what new profile "Profile.Data" will default to:
+local PROFILE_TEMPLATE = {
+   Cash = 0,
+   Items = {},
+}
+
+local GLOBAL_DATA_TEMPLATE = {
+   XP_Multi = 1,
+   CASH_Multi = 1,
+
+   DataSaving = true,
+   DevWhitelist = false,
+}
+
+local PlayerStore = ProfileStore.New("PlayerStore", PROFILE_TEMPLATE)
+local Profiles: {[Player]: typeof(PlayerStore:StartSessionAsync())} = {}
+
+local Players = game:GetService("Players")
+local MessagingService = game:GetService("MessagingService")
+local HttpService = game:GetService("HttpService")
+local DataStoreService = game:GetService("DataStoreService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Remotes = ReplicatedStorage.Remotes
+local AdminRemotes = Remotes.AdminRemotes
+local SetGlobalDataEvent = AdminRemotes.SetGlobalData
+local UI_Remotes = Remotes.UI_Remotes
+
+
+SetGlobalDataEvent.Event:Connect(function(data)
+   local newTable = GLOBAL_DATA_TEMPLATE
+
+   for Name, Var in pairs(data) do
+      if newTable[Name] then
+         newTable[Name] = var
+      end
+   end
+
+   local encodedData = HttpService:JSONEncode(newTable)
+   MessagingService:PublishAsync("GLOBAL_DATA", encodedData)
+end)
+
+function getServerLocation()
+   local success, response = pcall(function()
+      return HttpService:GetAsync(url)
+   end)
+
+   if success and response then
+      local locationData = HttpService:JSONDecode(response)
+      -- The locationData is now a Luau dictionary containing information like:
+       -- country, countryCode, region, regionName, city, etc.
+    
+      print("Server Location Data:")
+      print("Country: " .. locationData["country"])
+      print("Region: " .. locationData["regionName"])
+      print("City: " .. locationData["city"])
+   else
+      warn("Failed to fetch location data: " .. response)
+   end
+
+   return locationData["country"]
+end
+
+function SendServerData()
+   local encodedData = {
+      ServerActive = workspace:GetAttribute("ServerActive"),
+      PlayerCount = #Players:GetPlayers(),
+
+      ServerID = game.JobId,
+      ServerCountry = getServerLocation()
+   }
+
+   encodedData = HttpService:JSONEncode(encodedData)
+   MessagingService:PublishAsync("ServerList", encodedData)
+end
+
+local GLOBAL_DATA_TEMPLATE = {
+   XP_Multi = 1,
+   CASH_Multi = 1,
+
+   DataSaving = true,
+   DevWhitelist = false,
+}
+
+function ServerStartup()
+   SendServerData()
+
+   MessagingService:SubscribeAsync("GLOBAL_DATA", function(message)
+      local data = HttpService:JSONDecode(message)
+
+      workspace:SetAttribute("XP_Multi",data.XP_Multi)
+      workspace:SetAttribute("CASH_Multi",data.CASH_Multi)
+      workspace:SetAttribute("DataSaving",data.DataSaving)
+      workspace:SetAttribute("DevWhitelist",data.DevWhitelist)
+   end)  
+end
+
+local function PlayerAdded(player)
+   --// Update Server List
+   SendServerData()
+
+   local profile = PlayerStore:StartSessionAsync(`{player.UserId}`, {
+      Cancel = function()
+         return player.Parent ~= Players
+      end,
+   })
+
+   -- Handling new profile session or failure to start it:
+
+   if profile ~= nil then
+      profile:AddUserId(player.UserId) -- GDPR compliance
+      profile:Reconcile() -- Fill in missing variables from PROFILE_TEMPLATE (optional)
+
+      profile.OnSessionEnd:Connect(function()
+         Profiles[player] = nil
+         player:Kick(`Profile session end - Please rejoin`)
+      end)
+
+      if player.Parent == Players then
+         Profiles[player] = profile
+         print(`Profile loaded for {player.DisplayName}!`)
+         -- EXAMPLE: Grant the player 100 coins for joining:
+         profile.Data.Cash += 100
+         -- You should set "Cash" in PROFILE_TEMPLATE and use "Profile:Reconcile()",
+         -- otherwise you'll have to check whether "Data.Cash" is not nil
+      else
+         -- The player has left before the profile session started
+         profile:EndSession()
+      end
+
+   else
+      player:Kick(`Profile load fail - Please rejoin`)
+   end
+
+end
+
+-- In case Players have joined the server earlier than this script ran:
+for _, player in Players:GetPlayers() do
+   task.spawn(PlayerAdded, player)
+end
+
+Players.PlayerAdded:Connect(PlayerAdded)
+
+Players.PlayerRemoving:Connect(function(player)
+   local profile = Profiles[player]
+   if profile ~= nil then
+      profile:EndSession()
+   end
+
+   SendServerData()
+end)
+
+game:BindToClose(function()
+   print("Server is shutting down!")
+
+   workspace:SetAttribute("ServerActive", false)
+   
+   SendServerData()
+end)
+
+local success, data = pcall(function()
+      return GlobalDataStores:GetAsync(GLOBAL_DATA_KEY)
+   end)
+
+   if success and data then
+      -- Data loaded successfully, set the coins value
+      coins.Value = data
+      print("Data loaded for " .. player.Name .. ": " .. data .. " coins")
+   elseif success and data == nil then
+      -- No data found for this player (first time joining)
+      print("New player detected. Initializing data for " .. player.Name)
+   else
+      -- Error loading data
+      warn("Error loading data for " .. player.Name .. ": " .. data)
+      -- Optionally, handle the error (e.g., kick the player or use temporary data)
+   end
+
+local key = "Player_" .. player.UserId
+   local coinsValue = player.leaderstats.Coins.Value
+
+   -- Use pcall for saving
+   local success, errorMessage = pcall(function()
+      coinStore:UpdateAsync(key, coinsValue)
+   end)
+
+   if success then
+      print("Data saved for " .. player.Name .. ": " .. coinsValue .. " coins")
+   else
+      warn("Error saving data for " .. player.Name .. ": " .. errorMessage)
+   end
